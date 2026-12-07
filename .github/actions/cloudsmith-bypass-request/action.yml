@@ -2,15 +2,29 @@ name: Request a Cloudsmith cooldown bypass
 description: >-
   Shows a bypass reason and exact package versions on the run, in a job that
   runs before the job gated by the cloudsmith-bypass environment, so the
-  reviewer sees them before approving. Needs no secrets or permissions.
+  reviewer sees them before approving, and posts the request to
+  #cloudsmith-alerts with a link to the run. Needs no secrets. The job needs
+  contents: read, to fetch this action in a private repository, and
+  id-token: write for the Slack notification.
 
 inputs:
   cooldown-bypass-reason:
-    description: One line, at most 300 characters. Use the same value in setup-cloudsmith.
-    required: true
+    description: >-
+      One line, at most 300 characters. Use the same value in setup-cloudsmith.
+      Leave both inputs empty to read them from the pull request description's
+      "Cloudsmith bypass" section.
+    required: false
+    default: ""
   cooldown-bypass-packages:
     description: The exact versions, one name@version per line. Use the same value in setup-cloudsmith.
-    required: true
+    required: false
+    default: ""
+  notify:
+    description: >-
+      "true" posts the request to Slack (needs id-token: write). A failed
+      notification only prints a warning; approval never depends on it.
+    required: false
+    default: "true"
 
 runs:
   using: composite
@@ -21,3 +35,11 @@ runs:
         COOLDOWN_BYPASS_REASON: ${{ inputs.cooldown-bypass-reason }}
         COOLDOWN_BYPASS_PACKAGES: ${{ inputs.cooldown-bypass-packages }}
       run: python3 "$GITHUB_ACTION_PATH/../setup-cloudsmith/configure.py" request
+
+    - name: Notify Slack
+      if: inputs.notify == 'true'
+      shell: bash
+      env:
+        COOLDOWN_BYPASS_REASON: ${{ inputs.cooldown-bypass-reason }}
+        COOLDOWN_BYPASS_PACKAGES: ${{ inputs.cooldown-bypass-packages }}
+      run: python3 "$GITHUB_ACTION_PATH/../setup-cloudsmith/configure.py" notify

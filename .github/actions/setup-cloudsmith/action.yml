@@ -15,20 +15,57 @@ inputs:
       Set to "true" to skip the package cooldown with this repository's
       bypass identity. The job must run in the protected cloudsmith-bypass
       environment, and each repository input must be georgian-ci-bypass.
+      Set to "auto" to let a pull request's cloudsmith-bypass label decide:
+      with the label, every repository input switches to georgian-ci-bypass
+      and the reason and versions come from the description's
+      "Cloudsmith bypass" section; without it, the job runs normally.
     required: false
     default: "false"
   cooldown-bypass-reason:
     description: >-
-      Required with cooldown-bypass. One line saying why the job needs a
+      Required with cooldown-bypass "true" (with "auto", read from the pull
+      request description when empty). One line saying why the job needs a
       version the cooldown hides. It is shown on the run and in the job
       summary, next to GitHub's record of who approved the run.
     required: false
     default: ""
   cooldown-bypass-packages:
     description: >-
-      Required with cooldown-bypass. The exact versions the job needs, one
+      Required with cooldown-bypass "true" (with "auto", read from the pull
+      request description when empty). The exact versions the job needs, one
       name@version per line. Use the same reason and list in an earlier
       cloudsmith-bypass-request job, so the reviewer sees them before approving.
+    required: false
+    default: ""
+  package-cache:
+    description: >-
+      Set to "true" to cache downloaded packages across runs, with a fallback
+      to the previous cache when a lockfile changes, so a dependency update
+      downloads only the new packages through Cloudsmith (which bills every
+      byte). It points npm, pnpm, Yarn and Bun (npm-repository) and pip, uv
+      and Poetry (python-repository) at directories under
+      ~/.cache/cloudsmith-ci and restores and saves them with actions/cache.
+      The cache is saved when the job ends. Use it instead of the cache input
+      of actions/setup-node and the enable-cache input of astral-sh/setup-uv,
+      which restore only on an exact lockfile match and would cache the same
+      files twice. Runs on the default branch must also use it (for example on
+      push) so pull requests have a cache to restore.
+    required: false
+    default: "false"
+  cache-dependency-path:
+    description: >-
+      Only with package-cache. Newline-separated globs, relative to the
+      workspace, of the files hashed into the cache key; start a glob with !
+      to exclude. When empty, hashes the lockfiles and manifests for the
+      configured ecosystem(s) (npm/pnpm/Yarn/Bun for npm-repository,
+      uv/Poetry/pip for python-repository), excluding node_modules.
+    required: false
+    default: ""
+  cache-key-suffix:
+    description: >-
+      Only with package-cache. Letters, digits, ".", "_" and "-" added to the
+      cache key. Set a different value for jobs in one repository that install
+      different dependency sets, so they do not share one cache.
     required: false
     default: ""
 
@@ -36,6 +73,12 @@ outputs:
   service-slug:
     description: Cloudsmith service slug used by this job.
     value: ${{ steps.identity.outputs.service-slug }}
+  cache-hit:
+    description: >-
+      With package-cache, "true" when the cache matched the key exactly (no
+      lockfile change), "false" when it was restored from the previous cache
+      or missed. Empty without package-cache.
+    value: ${{ steps.package-cache.outputs.cache-hit }}
 
 runs:
   using: composite
@@ -56,11 +99,30 @@ runs:
         export-auth-token: "true"
 
     - name: Configure package clients
+      id: configure
       shell: bash
       env:
+        PACKAGE_CACHE: ${{ inputs.package-cache }}
+        CACHE_DEPENDENCY_PATH: ${{ inputs.cache-dependency-path }}
+        CACHE_KEY_SUFFIX: ${{ inputs.cache-key-suffix }}
         NPM_REPOSITORY: ${{ inputs.npm-repository }}
         PYTHON_REPOSITORY: ${{ inputs.python-repository }}
         COOLDOWN_BYPASS: ${{ inputs.cooldown-bypass }}
         COOLDOWN_BYPASS_REASON: ${{ inputs.cooldown-bypass-reason }}
         COOLDOWN_BYPASS_PACKAGES: ${{ inputs.cooldown-bypass-packages }}
       run: python3 "$GITHUB_ACTION_PATH/configure.py" configure
+
+    # Restore keys are the point: a lockfile change misses the exact key, then
+    # restores the newest cache with the same prefix (saved by a default-branch
+    # run, which pull requests can read) and downloads only the difference.
+    # Post steps of nested actions run at the end of the calling job, so this
+    # step saves the cache from inside a composite action.
+    - name: Cache downloaded packages
+      id: package-cache
+      if: inputs.package-cache == 'true'
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ${{ steps.configure.outputs.cache-paths }}
+        key: ${{ steps.configure.outputs.cache-key }}
+        restore-keys: |
+          ${{ steps.configure.outputs.cache-restore-key }}

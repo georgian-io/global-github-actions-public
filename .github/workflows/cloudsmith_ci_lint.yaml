@@ -38,4 +38,10 @@ jobs:
       # selected-actions policy. The lint comes from main, not from the pull
       # request, so a pull request can't change the rules that check it.
       - name: Check package installation workflows
-        run: python3 policy/.github/actions/cloudsmith-ci-lint/cloudsmith_ci_lint.py --root target --mode warn
+        run: |
+          lint=policy/.github/actions/cloudsmith-ci-lint/cloudsmith_ci_lint.py
+          extra_args=()
+          if python3 "$lint" --help | grep -q -- "--error-codes"; then
+            extra_args=(--no-render --no-dockerfiles --error-codes "CS007,CS008,CS009,CS010,CS011,CS012,CS013")
+          fi
+          python3 "$lint" --root target --mode warn "${extra_args[@]}"
