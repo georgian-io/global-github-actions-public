@@ -28,6 +28,16 @@ MAX_PACKAGES = 20
 # name@version, with an optional npm scope. No whitespace, quotes or backticks,
 # so a value can't add Markdown, annotations or environment records.
 PACKAGE = re.compile(r"(?:@[a-z0-9][a-z0-9._-]{0,63}/)?[A-Za-z0-9][A-Za-z0-9._-]{0,99}@[A-Za-z0-9][A-Za-z0-9.+!_-]{0,63}")
+# Read timeouts, in seconds, for Python clients. A strict-mode repository
+# (upstream mode "Cache Only") holds the first request for a version it has not
+# cached yet for up to 30 seconds while it scans it. pip and Poetry give up after
+# 15 seconds and uv after 30, so that first install would fail. Each is set only
+# when the workflow has not set it already.
+PYTHON_TIMEOUTS = {
+    "PIP_DEFAULT_TIMEOUT": "60",
+    "UV_HTTP_TIMEOUT": "60",
+    "POETRY_REQUESTS_TIMEOUT": "60",
+}
 
 
 def cooldown_bypass(env):
@@ -175,6 +185,7 @@ def configure(env):
             f"{poetry}_USERNAME": "token",
             f"{poetry}_PASSWORD": token,
         })
+        values.update({key: value for key, value in PYTHON_TIMEOUTS.items() if not env.get(key)})
 
     with open(environment_file, "a", encoding="utf-8") as output:
         # Slugs, credentials and paths were validated above. None can contain
