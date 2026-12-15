@@ -25,7 +25,7 @@ def run(command, env):
 class ConfigureTest(unittest.TestCase):
     def configure(self, npm="georgian-main", python="georgian-main",
                   token="test-token:with/punctuation", temp_suffix="runner temp",
-                  bypass="false", reason="", packages=""):
+                  bypass="false", reason="", packages="", extra=None):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         temp = root / temp_suffix
         env_file = root / "github_env"
@@ -41,6 +41,7 @@ class ConfigureTest(unittest.TestCase):
             "COOLDOWN_BYPASS_PACKAGES": packages,
             "GITHUB_STEP_SUMMARY": str(self.summary),
             "GITHUB_TRIGGERING_ACTOR": "octocat",
+            **(extra or {}),
         })
         return temp, env_file, result
 
@@ -69,10 +70,23 @@ class ConfigureTest(unittest.TestCase):
                         "PIPENV_PYPI_MIRROR": INDEX,
                         "POETRY_HTTP_BASIC_GEORGIAN_MAIN_USERNAME": "token",
                         "POETRY_HTTP_BASIC_GEORGIAN_MAIN_PASSWORD": "test-token:with/punctuation",
+                        "PIP_DEFAULT_TIMEOUT": "60",
+                        "UV_HTTP_TIMEOUT": "60",
+                        "POETRY_REQUESTS_TIMEOUT": "60",
                     })
                     self.assertIn("password test-token:with/punctuation", netrc.read_text())
                     self.assertEqual(netrc.stat().st_mode & 0o777, 0o600)
                 self.assertEqual(exports, expected)
+
+    def test_python_timeouts_keep_the_workflow_value(self):
+        # A strict-mode repository holds an uncached version for up to 30 seconds,
+        # longer than pip's and Poetry's 15-second defaults.
+        _, env_file, result = self.configure(npm="", extra={"PIP_DEFAULT_TIMEOUT": "120", "UV_HTTP_TIMEOUT": "90"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        exports = dict(line.split("=", 1) for line in env_file.read_text().splitlines())
+        self.assertNotIn("PIP_DEFAULT_TIMEOUT", exports)
+        self.assertNotIn("UV_HTTP_TIMEOUT", exports)
+        self.assertEqual(exports["POETRY_REQUESTS_TIMEOUT"], "60")
 
     def test_requires_a_repository(self):
         _, env_file, result = self.configure(npm="", python="")
